@@ -2,50 +2,59 @@
 
 set -e
 
-APP_NAME="niri-lens-shot"
 INSTALL_DIR="$HOME/.local/bin"
-NIRI_CONFIG="$HOME/.config/niri/config.kdl"
+NIRI_CONFIG="$HOME/.config/niri/config.d/90-user-extra.kdl"
 
-echo "=== Configurando o $APP_NAME ==="
+echo "=== Configurando o screen-search ==="
 
+# 1. Garante que o diretório ~/.local/bin existe
 mkdir -p "$INSTALL_DIR"
 
-echo "[1/3] Instalando dependências de Python..."
-pip install -r requirements.txt --quiet
+# 2. Cria o ambiente virtual e instala as dependências
+echo "[1/3] Criando ambiente virtual e instalando dependências..."
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt pyinstaller --quiet
 
+# 3. Compila o executável silenciosamente
 echo "[2/3] Gerando o executável estático..."
-pyinstaller --onefile --noconsole main.py --name "$APP_NAME" > /dev/null
+pyinstaller --onefile --noconsole --log-level ERROR main.py --name "screen-search"
 
-mv "dist/\(APP_NAME" "\)INSTALL_DIR/"
-chmod +x "\(INSTALL_DIR/\)APP_NAME"
+# 4. Move o executável gerado
+echo "Movendo o binário para $INSTALL_DIR..."
+mv dist/screen-search "$INSTALL_DIR/screen-search"
+chmod +x "$INSTALL_DIR/screen-search"
 
-rm -rf build/ dist/ "$APP_NAME.spec"
+# 5. Limpa arquivos temporários da compilação
+deactivate
+rm -rf .venv build dist screen-search.spec
 
-echo "✔ Executável instalado em: \(INSTALL_DIR/\)APP_NAME"
+echo "✔ Executável instalado com sucesso em: $INSTALL_DIR/screen-search"
 
+# 6. Configura o atalho no Niri (arquivo próprio: config.d/90-user-extra.kdl)
 echo "[3/3] Configurando o atalho no Niri..."
 
-if [ -f "$NIRI_CONFIG" ]; then
-    if grep -q "\(APP_NAME" "\)NIRI_CONFIG"; then
-        echo "➜ Atalho já configurado em $NIRI_CONFIG"
-    else
+# Garante que o diretório de configs existe (para quem clona o repo do zero)
+mkdir -p "$(dirname "$NIRI_CONFIG")"
 
-        read -r -d '' NIRI_BIND << EOF
+NIRI_BIND="    Mod+Shift+G { spawn \"$INSTALL_DIR/screen-search\"; }"
 
-    // Atalho para captura
-    Mod+Shift+S { spawn "\(INSTALL_DIR/\)APP_NAME"; }
-EOF
-        if grep -q "binds {" "$NIRI_CONFIG"; then
-            sed -i "/binds {/a \(NIRI_BIND" "\)NIRI_CONFIG"
-        else
-            echo -e "\nbinds {$NIRI_BIND\n}" >> "$NIRI_CONFIG"
-        fi
-
-        echo "✔ Atalho (Mod+Shift+S) adicionado a $NIRI_CONFIG!"
-    fi
+if [ -f "$NIRI_CONFIG" ] && grep -q "screen-search" "$NIRI_CONFIG"; then
+    echo "➜ Atalho já configurado em $NIRI_CONFIG"
+elif [ -f "$NIRI_CONFIG" ] && grep -qE 'binds[[:space:]]*\{' "$NIRI_CONFIG"; then
+    # Arquivo já existe e já tem um bloco binds {} — insere só na PRIMEIRA
+    # ocorrência (evita duplicar caso existam blocos "binds {" aninhados,
+    # como acontece dentro de recent-windows { binds { ... } } no Niri).
+    TMP_FILE="$(mktemp)"
+    awk -v line="$NIRI_BIND" '
+        !inserted && /binds[[:space:]]*\{/ { print; print line; inserted=1; next }
+        { print }
+    ' "$NIRI_CONFIG" > "$TMP_FILE"
+    mv "$TMP_FILE" "$NIRI_CONFIG"
+    echo "✔ Atalho (Mod+Shift+G) adicionado com sucesso em $NIRI_CONFIG!"
 else
-    echo "⚠️ Arquivo $NIRI_CONFIG não encontrado. Crie o arquivo e adicione:"
-    echo 'Mod+Shift+S { spawn "'"\(INSTALL_DIR/\)APP_NAME"'"; }'
+    # Arquivo não existe (ou existe mas está vazio/sem bloco binds {}):
+    # cria/anexa um bloco binds {} novo, só com o atalho do screen-search.
+    printf '\nbinds {\n%s\n}\n' "$NIRI_BIND" >> "$NIRI_CONFIG"
+    echo "✔ Arquivo $NIRI_CONFIG configurado com o atalho (Mod+Shift+G)."
 fi
-
-echo -e "\n🎉 Instalação concluída! Pressione Super+Shift+S para testar."
